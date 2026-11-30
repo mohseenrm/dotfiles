@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+
+dotfiles_bin=$(CDPATH= cd -P "$(dirname "$0")" && pwd -P)
+exec python3 "$dotfiles_bin/../.agents/skills/adversarial-reviewer-v3/scripts/ascii_magic.py" download "$@"

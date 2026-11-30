@@ -211,22 +211,22 @@ If no PR exists, stop and say so. Do not create one.
 
 After resolving the PR and before reading its diff, post the start comment without any mentions.
 
-Pick a fresh GIF with [ASCII Magic's gallery](https://www.ascii-magic.com/ascii) on each run. Use `agent-browser` in a new named session:
+Use [the cache helper](scripts/ascii_magic.py) next to this skill. Set `skill_dir` to the directory of this `SKILL.md`, not the PR checkout. Pick a random local GIF under 10 MB. If the cache is empty, skip the start comment and continue the review. Do not fetch art during a review or remove the cached GIF after posting.
 
-1. Open the gallery and click **Shuffle**. Re-snapshot and follow the selected piece's name above **Shuffle** to its detail page on the same site.
-2. Under **Export**, choose **Size → Piece only, no frame**. Confirm that size is selected before using **Download → GIF**. If the option click only closes the menu, reopen it and activate the visible option by its text with a DOM click. Save the export as `progress_gif` in a private temporary directory. Verify it is a GIF and under 10 MB before attaching it.
-3. Close the browser session. Attach `progress_gif` with GitHub CLI and remove the temporary file after the attempt. Do not send PR data to ASCII Magic or substitute a fixed GIF if the export fails.
+To fill or refresh the cache outside a review, run `python3 "$skill_dir/scripts/ascii_magic.py" download`. This needs `agent-browser` with Chrome. It exports one compact animated GIF per gallery piece to `assets/ascii-magic/` and skips GIFs already cached.
 
 ```sh
-progress_comment_url=$(gh pr comment "$pr_url" --body '*Checking the diff for landmines. Review incoming...*' \
-  --attach "$progress_gif#Animated ASCII art from ASCII Magic")
 progress_comment_id=
-case "$progress_comment_url" in
-  "$pr_url"#issuecomment-*)
-    progress_comment_id=${progress_comment_url#"$pr_url"#issuecomment-}
-    case "$progress_comment_id" in ''|0*|*[!0-9]*) progress_comment_id= ;; esac
-    ;;
-esac
+if progress_gif=$(python3 "$skill_dir/scripts/ascii_magic.py" pick) &&
+  progress_comment_url=$(gh pr comment "$pr_url" --body '*Checking the diff for landmines. Review incoming...*' \
+    --attach "$progress_gif#Animated ASCII art from ASCII Magic"); then
+  case "$progress_comment_url" in
+    "$pr_url"#issuecomment-*)
+      progress_comment_id=${progress_comment_url#"$pr_url"#issuecomment-}
+      case "$progress_comment_id" in ''|0*|*[!0-9]*) progress_comment_id= ;; esac
+      ;;
+  esac
+fi
 ```
 
 Keep the returned URL and its numeric `#issuecomment-<id>` as `progress_comment_id` only if the URL belongs to the resolved PR. If the GIF or attachment support is unavailable, skip the start comment. If posting fails or the result is ambiguous, do not post a replacement or guess an ID. Report the problem and continue with the normal review.
