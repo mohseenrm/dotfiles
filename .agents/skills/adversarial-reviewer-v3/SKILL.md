@@ -211,9 +211,9 @@ If no PR exists, stop and say so. Do not create one.
 
 After resolving the PR and before reading its diff, post the start comment without any mentions.
 
-Use [the cache helper](scripts/ascii_magic.py) next to this skill. Set `skill_dir` to the directory of this `SKILL.md`, not the PR checkout. Pick a random local GIF under 10 MB. If the cache is empty, skip the start comment and continue the review. Do not fetch art during a review or remove the cached GIF after posting.
+Use [the cache helper](scripts/ascii_magic.py) next to this skill. Set `skill_dir` to the directory of this `SKILL.md`, not the PR checkout. Pick a random local landscape GIF (wider than it is tall) under 10 MB. If the cache has no usable GIFs, skip the start comment and continue the review. Do not fetch art during a review or remove the cached GIF after posting.
 
-To fill or refresh the cache outside a review, run `python3 "$skill_dir/scripts/ascii_magic.py" download`. This needs `agent-browser` with Chrome. It exports one compact animated GIF per gallery piece to `assets/ascii-magic/` and skips GIFs already cached.
+To fill or refresh the cache outside a review, run `python3 "$skill_dir/scripts/ascii_magic.py" download`. This needs `agent-browser` with Chrome. It caches only landscape exports in `assets/ascii-magic/` and skips usable GIFs already cached.
 
 ```sh
 progress_comment_id=

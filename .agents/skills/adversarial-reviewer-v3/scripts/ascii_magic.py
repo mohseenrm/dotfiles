@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cache ASCII Magic's gallery as GIFs, or pick one without network access."""
+"""Cache landscape ASCII Magic GIFs, or pick one without network access."""
 
 import argparse
 import json
@@ -27,9 +27,11 @@ def usable_gif(path):
         if path.is_symlink() or not path.is_file() or not 14 < path.stat().st_size < MAX_BYTES:
             return False
         with path.open("rb") as gif:
-            header = gif.read(6)
+            header = gif.read(10)
+            width = int.from_bytes(header[6:8], "little")
+            height = int.from_bytes(header[8:10], "little")
             gif.seek(-1, 2)
-            return header in (b"GIF87a", b"GIF89a") and gif.read(1) == b";"
+            return header[:6] in (b"GIF87a", b"GIF89a") and width > height > 0 and gif.read(1) == b";"
     except OSError:
         return False
 
@@ -78,7 +80,7 @@ def gallery_pieces():
 
 
 def export_gif(browser, slug, target):
-    browser("eval", "--stdin", script=f"""(async () => {{
+    ready = browser("eval", "--stdin", script=f"""(async () => {{
       const previous = document.querySelector('#ascii-magic-cache-download');
       if (previous) {{
         URL.revokeObjectURL(previous.href);
@@ -88,10 +90,14 @@ def export_gif(browser, slug, target):
       const slug = {json.dumps(slug)};
       const piece = await import('/ascii/pieces/' + slug + '.js');
       if (piece.meta.slug !== slug) throw new Error('Gallery slug does not match piece metadata');
+      let landscape = false;
       for (const cell of [3.2, 2.4, 1.6]) {{
         const blob = await gifBlob(piece, {{
           cell, t0: 0, secs: piece.meta.loop || 4, maxFps: 12, bg: '#000000'
         }});
+        const header = new DataView(await blob.slice(0, 10).arrayBuffer());
+        if (header.getUint16(6, true) <= header.getUint16(8, true)) continue;
+        landscape = true;
         if (blob.size >= {MAX_BYTES}) continue;
         const link = document.createElement('a');
         link.id = 'ascii-magic-cache-download';
@@ -100,50 +106,58 @@ def export_gif(browser, slug, target):
         link.href = URL.createObjectURL(blob);
         link.download = slug + '.gif';
         document.body.append(link);
-        return blob.size;
+        return true;
       }}
-      throw new Error('GIF exceeds the attachment size limit');
+      if (landscape) throw new Error('GIF exceeds the attachment size limit');
+      return false;
     }})()""")
+    if not ready["result"]:
+        return False
     browser("download", "#ascii-magic-cache-download", str(target))
     if not usable_gif(target):
-        raise RuntimeError("Download is missing or is not an attachable GIF")
+        raise RuntimeError("Download is missing or is not an attachable landscape GIF")
+    return True
 
 
 def download(cache, jobs):
     slugs = gallery_pieces()
     pending = [slug for slug in slugs if not usable_gif(cache / f"{slug}.gif")]
-    print(f"{len(slugs)} gallery pieces; {len(pending)} GIFs to cache", flush=True)
+    print(f"{len(slugs)} gallery pieces; {len(pending)} to check for landscape GIFs", flush=True)
     if not pending:
         return 0
     cache.mkdir(parents=True, exist_ok=True)
 
     def fill(batch):
+        skipped = set()
         with gallery_browser() as browser, TemporaryDirectory(dir=cache) as directory:
             for slug in batch:
                 target = cache / f"{slug}.gif"
                 staging = Path(directory) / target.name
                 try:
-                    export_gif(browser, slug, staging)
+                    if not export_gif(browser, slug, staging):
+                        skipped.add(slug)
+                        continue
                     staging.replace(target)
                     print(f"Cached {target.name}", flush=True)
                 except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                     print(f"{slug}: {error}", file=sys.stderr, flush=True)
+        return skipped
 
     jobs = min(jobs, len(pending))
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        list(pool.map(fill, (pending[i::jobs] for i in range(jobs))))
-    missing = [slug for slug in slugs if not usable_gif(cache / f"{slug}.gif")]
+        skipped = set().union(*pool.map(fill, (pending[i::jobs] for i in range(jobs))))
+    missing = [slug for slug in slugs if slug not in skipped and not usable_gif(cache / f"{slug}.gif")]
     if missing:
         print(f"{len(missing)} GIFs missing; rerun download to retry.", file=sys.stderr)
         return 1
-    print(f"All {len(slugs)} gallery GIFs are cached in {cache}")
+    print(f"{len(slugs) - len(skipped)} landscape GIFs cached in {cache}; skipped {len(skipped)} non-landscape pieces")
     return 0
 
 
 def pick(cache):
     choices = [path for path in cache.glob("*.gif") if usable_gif(path)]
     if not choices:
-        print(f"No usable GIFs in {cache}; run the download command to fill the cache.", file=sys.stderr)
+        print(f"No usable landscape GIFs in {cache}; run the download command to fill the cache.", file=sys.stderr)
         return 1
     print(random.choice(choices))
     return 0
@@ -153,9 +167,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache-dir", type=Path, default=CACHE)
     commands = parser.add_subparsers(dest="command", required=True)
-    sync = commands.add_parser("download", help="Export every gallery piece; skip GIFs already cached")
+    sync = commands.add_parser("download", help="Export landscape gallery GIFs not already cached")
     sync.add_argument("--jobs", type=int, choices=range(1, 9), default=2)
-    commands.add_parser("pick", help="Print a random usable GIF path without using the network")
+    commands.add_parser("pick", help="Print a random usable landscape GIF path without using the network")
     args = parser.parse_args()
     cache = args.cache_dir.resolve()
     try:
