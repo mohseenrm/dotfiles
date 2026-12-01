@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cache landscape ASCII Magic GIFs, or pick one without network access."""
+"""Cache GIFs from ASCII Magic's Landscapes category, or pick one offline."""
 
 import argparse
 import json
@@ -27,11 +27,9 @@ def usable_gif(path):
         if path.is_symlink() or not path.is_file() or not 14 < path.stat().st_size < MAX_BYTES:
             return False
         with path.open("rb") as gif:
-            header = gif.read(10)
-            width = int.from_bytes(header[6:8], "little")
-            height = int.from_bytes(header[8:10], "little")
+            header = gif.read(6)
             gif.seek(-1, 2)
-            return header[:6] in (b"GIF87a", b"GIF89a") and width > height > 0 and gif.read(1) == b";"
+            return header in (b"GIF87a", b"GIF89a") and gif.read(1) == b";"
     except OSError:
         return False
 
@@ -65,22 +63,26 @@ def gallery_browser():
             pass
 
 
-def gallery_pieces():
+def landscape_pieces():
     with urlopen(f"{GALLERY}/index.json", timeout=30) as response:
         try:
             data = json.load(response)
-            slugs = [piece["slug"] for piece in data["pieces"]]
+            pieces = data["pieces"]
+            slugs = [piece["slug"] for piece in pieces]
             count = data["count"]
             valid = all(SLUG.fullmatch(slug) for slug in slugs)
+            landscapes = [piece["slug"] for piece in pieces if piece["category"] == "landscapes"]
         except (KeyError, TypeError, ValueError):
             raise RuntimeError("Could not read the ASCII Magic catalog") from None
     if not slugs or not valid or not len(set(slugs)) == len(slugs) == count:
         raise RuntimeError(f"ASCII Magic catalog has an invalid list of {len(slugs)} pieces")
-    return sorted(slugs)
+    if not landscapes:
+        raise RuntimeError("ASCII Magic catalog contains no Landscapes pieces")
+    return sorted(landscapes)
 
 
 def export_gif(browser, slug, target):
-    ready = browser("eval", "--stdin", script=f"""(async () => {{
+    browser("eval", "--stdin", script=f"""(async () => {{
       const previous = document.querySelector('#ascii-magic-cache-download');
       if (previous) {{
         URL.revokeObjectURL(previous.href);
@@ -90,14 +92,10 @@ def export_gif(browser, slug, target):
       const slug = {json.dumps(slug)};
       const piece = await import('/ascii/pieces/' + slug + '.js');
       if (piece.meta.slug !== slug) throw new Error('Gallery slug does not match piece metadata');
-      let landscape = false;
       for (const cell of [3.2, 2.4, 1.6]) {{
         const blob = await gifBlob(piece, {{
           cell, t0: 0, secs: piece.meta.loop || 4, maxFps: 12, bg: '#000000'
         }});
-        const header = new DataView(await blob.slice(0, 10).arrayBuffer());
-        if (header.getUint16(6, true) <= header.getUint16(8, true)) continue;
-        landscape = true;
         if (blob.size >= {MAX_BYTES}) continue;
         const link = document.createElement('a');
         link.id = 'ascii-magic-cache-download';
@@ -108,49 +106,41 @@ def export_gif(browser, slug, target):
         document.body.append(link);
         return true;
       }}
-      if (landscape) throw new Error('GIF exceeds the attachment size limit');
-      return false;
+      throw new Error('GIF exceeds the attachment size limit');
     }})()""")
-    if not ready["result"]:
-        return False
     browser("download", "#ascii-magic-cache-download", str(target))
     if not usable_gif(target):
-        raise RuntimeError("Download is missing or is not an attachable landscape GIF")
-    return True
+        raise RuntimeError("Download is missing or is not an attachable GIF")
 
 
 def download(cache, jobs):
-    slugs = gallery_pieces()
+    slugs = landscape_pieces()
     pending = [slug for slug in slugs if not usable_gif(cache / f"{slug}.gif")]
-    print(f"{len(slugs)} gallery pieces; {len(pending)} to check for landscape GIFs", flush=True)
+    print(f"{len(slugs)} Landscapes pieces; {len(pending)} GIFs to cache", flush=True)
     if not pending:
         return 0
     cache.mkdir(parents=True, exist_ok=True)
 
     def fill(batch):
-        skipped = set()
         with gallery_browser() as browser, TemporaryDirectory(dir=cache) as directory:
             for slug in batch:
                 target = cache / f"{slug}.gif"
                 staging = Path(directory) / target.name
                 try:
-                    if not export_gif(browser, slug, staging):
-                        skipped.add(slug)
-                        continue
+                    export_gif(browser, slug, staging)
                     staging.replace(target)
                     print(f"Cached {target.name}", flush=True)
                 except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                     print(f"{slug}: {error}", file=sys.stderr, flush=True)
-        return skipped
 
     jobs = min(jobs, len(pending))
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        skipped = set().union(*pool.map(fill, (pending[i::jobs] for i in range(jobs))))
-    missing = [slug for slug in slugs if slug not in skipped and not usable_gif(cache / f"{slug}.gif")]
+        list(pool.map(fill, (pending[i::jobs] for i in range(jobs))))
+    missing = [slug for slug in slugs if not usable_gif(cache / f"{slug}.gif")]
     if missing:
         print(f"{len(missing)} GIFs missing; rerun download to retry.", file=sys.stderr)
         return 1
-    print(f"{len(slugs) - len(skipped)} landscape GIFs cached in {cache}; skipped {len(skipped)} non-landscape pieces")
+    print(f"All {len(slugs)} Landscapes GIFs are cached in {cache}")
     return 0
 
 
@@ -167,7 +157,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache-dir", type=Path, default=CACHE)
     commands = parser.add_subparsers(dest="command", required=True)
-    sync = commands.add_parser("download", help="Export landscape gallery GIFs not already cached")
+    sync = commands.add_parser("download", help="Export missing GIFs from the Landscapes category")
     sync.add_argument("--jobs", type=int, choices=range(1, 9), default=2)
     commands.add_parser("pick", help="Print a random usable landscape GIF path without using the network")
     args = parser.parse_args()
