@@ -24,6 +24,18 @@ return {
   {
     "nvim-treesitter/nvim-treesitter",
     branch = "main",
+    lazy = false,
+    event = false,
+    cmd = false,
+    build = function(plugin)
+      require("lazy").load { plugins = { plugin.name } }
+      local treesitter = require "nvim-treesitter"
+      assert(treesitter.update():wait(300000), "Tree-sitter parser updates failed. See :TSLog.")
+      assert(
+        treesitter.install(plugin.opts.ensure_installed):wait(300000),
+        "Tree-sitter parser installation failed. See :TSLog."
+      )
+    end,
     opts = {
       ensure_installed = {
         "bash",
@@ -42,7 +54,6 @@ return {
         "rust",
         "ron",
         "ruby",
-        "typescript",
         "vim",
         "yaml",
       },

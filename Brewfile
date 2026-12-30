@@ -66,6 +66,7 @@ brew "mole"
 brew "mupdf-tools"
 # Incremental parsing library
 brew "tree-sitter"
+brew "tree-sitter-cli"
 # Ambitious Vim-fork focused on extensibility and agility
 brew "neovim"
 # Create, run, and share large language models (LLMs)
